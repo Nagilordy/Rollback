@@ -1,0 +1,10 @@
+#!/bin/bash
+# Refuses a commit that breaks something. (Files of the change that aren't added yet would be
+# checked but not committed, so that is refused too.)
+set -e
+cd "$(git rev-parse --show-toplevel)"
+if ! git diff --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
+  echo "✗ Some changes aren't part of this commit: git add or git stash them first."; exit 1
+fi
+unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE
+./check.sh

@@ -6,7 +6,8 @@ when a computer can check it, and with a line in the test plan below when only a
 
 | Layer | When | What it catches |
 |---|---|---|
-| Automated tests (`cargo test`) | every change | a rule or decision that changed |
+| Automated tests (`./check.sh`) | before every commit, and every upload | a rule or decision that changed, in either app |
+| The guard (`desktop/tools/guard.py`, part of `./check.sh`) | the same | a test, a safety check or the separation of the two apps that got lost |
 | Server check (`--check-server`) | every change, and every Monday | a call that a new Jellyfin version no longer answers |
 | Build checks (`desktop.yml`, `pack-desktop.sh`) | every build | a missing engine part, the Dolby Vision step missing, a licence problem |
 | Test plan (this page) | before a release | what only a person can see |

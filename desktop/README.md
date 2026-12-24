@@ -66,8 +66,8 @@ With big picture: `--features bigpicture` (needs `libudev-dev` on Ubuntu / Debia
 it is in the app; check both before a commit.
 
 For working on it, `cargo build --profile quick` is nearly as fast to run and much faster to build.
-Before a commit: `cargo fmt --check`, `cargo clippy --profile quick -- -D warnings`,
-`cargo test --profile quick`.
+Before a commit: `./check.sh` in the main folder (`git config core.hooksPath .githooks` makes it run by
+itself and refuse a commit that breaks something).
 
 The ready-made Windows installer and Linux AppImage come from
 [`desktop.yml`](../.github/workflows/desktop.yml), with Rollback's own LGPL video engine inside.

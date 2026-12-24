@@ -11,5 +11,6 @@ Fixes #<!-- issue number, if there is one -->
 
 ## Checks
 
-- [ ] `cargo fmt`, `clippy` and `test` pass, with and without `--features bigpicture`
+- [ ] `./check.sh` passes (both apps, nothing lost)
+- [ ] Only lines that this change needs
 - [ ] `CHANGELOG.md` updated (if you'd notice the change)
