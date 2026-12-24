@@ -94,6 +94,33 @@ pub fn repeat_after(held: Duration) -> Option<Duration> {
     }
 }
 
+/// The direction that's held down, and on which controller.
+#[derive(Clone, Copy)]
+struct Held {
+    act: Act,
+    pad: usize,
+    since: Instant,
+    next: Instant,
+}
+
+impl Held {
+    fn new(act: Act, pad: usize, now: Instant) -> Held {
+        Held { act, pad, since: now, next: now + repeat_after(Duration::ZERO).unwrap_or_default() }
+    }
+
+    /// Whether it moves again now, and how it goes on (None: held for too long). Only the clock says
+    /// so: the controller also "wakes up" without news, right after each press for example.
+    fn repeat(self, now: Instant) -> (bool, Option<Held>) {
+        if now < self.next {
+            return (false, Some(self));
+        }
+        match repeat_after(now - self.since) {
+            Some(d) => (true, Some(Held { next: now + d, ..self })),
+            None => (false, None),
+        }
+    }
+}
+
 fn action(b: Button) -> Option<Act> {
     Some(match b {
         Button::DPadUp => Act::Up,
@@ -138,19 +165,21 @@ fn listen(mut g: Gilrs, tx: mpsc::Sender<(Act, From)>, ctx: egui::Context, shape
         eprintln!("Controller: {}", p.name());
     }
     let mut sticks: HashMap<usize, (f32, f32, Option<Act>)> = HashMap::new();
-    let mut held: Option<(Act, usize, Instant, Instant)> = None; // since when, next at
+    let mut held: Option<Held> = None;
     loop {
-        let wait = held.map(|h| h.3.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)));
+        let wait = held.map(|h| h.next.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)));
         let mut press = None;
         match g.next_event_blocking(wait) {
             None => {
-                if let Some((a, pad, since, _)) = held {
-                    let now = Instant::now();
-                    held = repeat_after(now - since).map(|d| (a, pad, since, now + d));
-                    if held.is_some() && (tx.send((a, From::Pad(pad))).is_err()) {
-                        return;
+                if let Some(h) = held {
+                    let (again, then) = h.repeat(Instant::now());
+                    held = then;
+                    if again {
+                        if tx.send((h.act, From::Pad(h.pad))).is_err() {
+                            return;
+                        }
+                        ctx.request_repaint();
                     }
-                    ctx.request_repaint();
                 }
                 continue;
             }
@@ -159,7 +188,7 @@ fn listen(mut g: Gilrs, tx: mpsc::Sender<(Act, From)>, ctx: egui::Context, shape
                 match e.event {
                     EventType::ButtonPressed(b, _) => press = action(b).map(|a| (a, pad)),
                     EventType::ButtonReleased(b, _) => {
-                        if held.is_some_and(|h| h.1 == pad && Some(h.0) == action(b)) {
+                        if held.is_some_and(|h| h.pad == pad && Some(h.act) == action(b)) {
                             held = None;
                         }
                     }
@@ -172,7 +201,7 @@ fn listen(mut g: Gilrs, tx: mpsc::Sender<(Act, From)>, ctx: egui::Context, shape
                         }
                         let to = stick(s.0, s.1, s.2);
                         if to != s.2 {
-                            if held.is_some_and(|h| h.1 == pad && Some(h.0) == s.2) {
+                            if held.is_some_and(|h| h.pad == pad && Some(h.act) == s.2) {
                                 held = None;
                             }
                             s.2 = to;
@@ -182,7 +211,7 @@ fn listen(mut g: Gilrs, tx: mpsc::Sender<(Act, From)>, ctx: egui::Context, shape
                     EventType::Connected => eprintln!("Controller connected: {}", g.gamepad(e.id).name()),
                     EventType::Disconnected => {
                         sticks.remove(&pad);
-                        held = held.filter(|h| h.1 != pad);
+                        held = held.filter(|h| h.pad != pad);
                     }
                     _ => {}
                 }
@@ -193,8 +222,7 @@ fn listen(mut g: Gilrs, tx: mpsc::Sender<(Act, From)>, ctx: egui::Context, shape
         }
         if let Some((a, pad)) = press {
             if a.is_direction() {
-                let now = Instant::now();
-                held = Some((a, pad, now, now + Duration::from_millis(380)));
+                held = Some(Held::new(a, pad, Instant::now()));
             }
             if tx.send((a, From::Pad(pad))).is_err() {
                 return;
@@ -229,6 +257,31 @@ mod tests {
         assert_eq!(stick(0.7, 0.75, Some(Act::Right)), Some(Act::Right));
         assert_eq!(stick(0.3, 0.9, Some(Act::Right)), Some(Act::Up));
         assert_eq!(stick(-0.9, 0.0, Some(Act::Right)), Some(Act::Left));
+    }
+
+    #[test]
+    fn one_press_moves_once_however_often_the_controller_wakes_up() {
+        let start = Instant::now();
+        // Moves after the press itself, with the controller waking up every 4 ms while it's held.
+        let moves = |held_for: u64| {
+            let mut held = Some(Held::new(Act::Right, 0, start));
+            (0..held_for)
+                .step_by(4)
+                .filter(|ms| {
+                    held.is_some_and(|h| {
+                        let (again, then) = h.repeat(start + Duration::from_millis(*ms));
+                        held = then;
+                        again
+                    })
+                })
+                .count()
+        };
+        assert_eq!(moves(5), 0, "right after the press");
+        assert_eq!(moves(200), 0, "a normal press");
+        assert_eq!(moves(376), 0, "a slow press");
+        assert_eq!(moves(400), 1, "held: it starts to move");
+        assert!((7..=9).contains(&moves(1200)), "held: one after the other, {}", moves(1200));
+        assert_eq!(moves(30_000), moves(21_000), "not for ever");
     }
 
     #[test]

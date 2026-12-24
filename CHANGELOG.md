@@ -6,6 +6,9 @@ What changed in each version of Rollback. Newest first.
 
 Fixes for what was reported in alpha.1.
 
+- **Big Picture: one press moves one tile.** A single press of the d-pad or the stick jumped over
+  several tiles. Now each press moves once, and holding a direction still scrolls. (#10)
+
 ## 1.0.0-alpha.1
 
 - **A new Rollback for the PC, written from scratch.** Made for mouse and keyboard with a new
