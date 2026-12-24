@@ -1,0 +1,52 @@
+[package]
+name = "rollback"
+version = "1.0.0-alpha.1"
+edition = "2024"
+description = "Rollback: a fast desktop client for Jellyfin"
+license-file = "../LICENSE"
+publish = false
+
+[[bin]]
+name = "rollback"
+path = "src/main.rs"
+
+[features]
+# Big picture: the mode for the TV and the controller (src/big). Off, nothing of it is built in.
+bigpicture = ["dep:gilrs"]
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "persistence", "wayland", "x11"] }
+egui = "0.38"
+egui_glow = "0.38"
+gilrs = { version = "0.11", optional = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+libloading = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+raw-window-handle = "0.6"
+resvg = { version = "0.45", default-features = false }
+ureq = { version = "3", features = ["json", "platform-verifier"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "unwind"
+strip = true
+
+[profile.dev]
+opt-level = 1
+[profile.dev.package."*"]
+opt-level = 3
+
+# For trying things out: nearly as fast as a release, builds in seconds.
+[profile.quick]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true
+strip = false

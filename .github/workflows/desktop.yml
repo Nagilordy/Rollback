@@ -1,0 +1,247 @@
+# Rollback for the PC (desktop/, written in Rust).
+#
+# - check:   formatting, lints and the automated tests, on every upload that touches it.
+# - server:  every call Rollback makes, against a real Jellyfin: 12.4 and the newest one on every
+#            upload, and every Monday also Jellyfin's unstable build, so a change that would break
+#            Rollback shows here before that version is released.
+# - windows: RollbackPCSetup.exe     } build downloads at the bottom of the run's page, kept
+# - linux:   Rollback-PC-x86_64.AppImage } for a week. Nothing is released from here.
+#
+#            and Rollback-BigPicture-x86_64.AppImage, the same with the mode for the TV
+#
+# All of them carry Rollback's own LGPL video engine and stop without the Dolby Vision
+# conversion step (FFmpeg's libplacebo filter).
+
+name: Rollback for PC
+
+on:
+  push:
+    branches: ['**']
+    paths: ['desktop/**', '.github/workflows/desktop.yml', 'installer/rollback-pc.iss', 'packaging/linux/pack-desktop.sh', 'packaging/*/build-lgpl-libmpv.sh']
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --profile quick -- -D warnings
+      - run: cargo test --locked --profile quick
+      # The build with big picture (its controllers need libudev to build).
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev
+      - run: cargo clippy --locked --profile quick --features bigpicture -- -D warnings
+      - run: cargo test --locked --profile quick --features bigpicture
+      - run: cargo build --locked --profile quick
+      # Handed to the server check through the cache: it doesn't count towards the storage for
+      # build downloads, so a full storage never stops the checks.
+      - uses: actions/cache/save@v4
+        with:
+          path: desktop/target/quick/rollback
+          key: rollback-for-server-check-${{ github.run_id }}-${{ github.run_attempt }}
+
+  server:
+    needs: check
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        jellyfin: ${{ github.event_name == 'schedule' && fromJSON('["12.4","latest","unstable"]') || fromJSON('["12.4","latest"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: desktop/target/quick/rollback
+          key: rollback-for-server-check-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: rollback-for-server-check-${{ github.run_id }}-
+          fail-on-cache-miss: true
+      - name: Media
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          python3 desktop/tools/test_server.py media "$PWD/media"
+      - name: Jellyfin ${{ matrix.jellyfin }}
+        run: |
+          docker run -d --name jellyfin -p 8096:8096 -v "$PWD/media:/media:ro" jellyfin/jellyfin:${{ matrix.jellyfin }}
+          python3 desktop/tools/test_server.py setup http://localhost:8096 /media
+      - name: Every call Rollback makes
+        run: desktop/target/quick/rollback --check-server localhost:8096 tester tester
+      - name: What the server said
+        if: failure()
+        run: docker logs jellyfin | tail -200
+
+  windows:
+    needs: check
+    if: github.event_name != 'schedule'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Engine cache
+        id: engine
+        uses: actions/cache@v4
+        with:
+          path: |
+            lgpl-win/out
+            lgpl-win/src/*.tar.*
+          key: lgpl-libmpv-windows-${{ hashFiles('packaging/windows/build-lgpl-libmpv.sh') }}
+
+      - name: MSYS2 (to build the engine)
+        if: steps.engine.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make tar xz curl diffutils
+          pacboy: >-
+            toolchain:p meson:p ninja:p nasm:p pkgconf:p
+            libass:p libplacebo:p dav1d:p shaderc:p spirv-cross:p
+            vulkan-headers:p vulkan-loader:p lcms2:p libjpeg-turbo:p zimg:p uchardet:p
+            opus:p libvpx:p libxml2:p zlib:p ffnvcodec-headers:p
+
+      - name: Build the engine
+        if: steps.engine.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: packaging/windows/build-lgpl-libmpv.sh lgpl-win
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Tests and build
+        working-directory: desktop
+        run: |
+          cargo test --locked --profile quick
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --locked --release
+
+      - name: Put it together
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pc | Out-Null
+          Copy-Item desktop\target\release\rollback.exe pc\Rollback.exe
+          Copy-Item lgpl-win\out\* pc -Recurse
+          python desktop\tools\licences.py pc\licenses\rust-crates.txt
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: What ships (licence and Dolby Vision checks)
+        shell: pwsh
+        run: |
+          Get-ChildItem pc -Recurse -File | Select-Object Name, Length
+          if (-not (Test-Path pc\libmpv-2.dll)) { throw 'No video engine' }
+          $bad = Get-ChildItem pc -Recurse -File | Where-Object { $_.Name -match '(x264|x265|xvid|postproc|rubberband|fftw)' }
+          if ($bad) { throw "Must not ship: $($bad.Name -join ', ')" }
+          function Text($pattern) {
+            $f = Get-ChildItem pc -Filter $pattern | Select-Object -First 1
+            if (-not $f) { throw "$pattern is missing" }
+            [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::ASCII)
+          }
+          $t = Text 'avutil-*.dll'
+          if ($t -notmatch 'LGPL version' -or $t -match 'nonfree and unredistributable') { throw 'FFmpeg is not the LGPL build' }
+          # Without this filter Dolby Vision 5 films are pink and green.
+          if ((Text 'avfilter-*.dll') -notmatch 'GPU filters from libplacebo') { throw 'FFmpeg has no Dolby Vision conversion step (libplacebo filter)' }
+
+      - name: The engine starts
+        shell: pwsh
+        run: |
+          $out = & cmd /c "pc\Rollback.exe --check-engine 2>&1"
+          $out
+          if ($LASTEXITCODE) { throw 'The video engine does not start with the files that ship' }
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=1.0.0.$env:GITHUB_RUN_NUMBER" installer\rollback-pc.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RollbackPCSetup
+          retention-days: 7
+          path: installer\Output\RollbackPCSetup.exe
+
+  linux:
+    needs: check
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build tools and libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang file desktop-file-utils dpkg-dev \
+            wayland-protocols libwayland-bin libwayland-dev libegl-dev \
+            build-essential nasm meson libass-dev libplacebo-dev libdav1d-dev libva-dev \
+            libdrm-dev libvulkan-dev libvdpau-dev libgnutls28-dev libpipewire-0.3-dev \
+            libpulse-dev libxkbcommon-dev libgl-dev libopus-dev libvpx-dev libxml2-dev \
+            zlib1g-dev libuchardet-dev liblcms2-dev libjpeg-dev libzimg-dev libbluray-dev \
+            libarchive-dev libudev-dev
+
+      - name: Engine (what it's built against)
+        run: |
+          deps=$(dpkg-query -W -f '${Package}=${Version}\n' libass-dev libplacebo-dev libdav1d-dev \
+            libva-dev libdrm-dev libvulkan-dev libvdpau-dev libgnutls28-dev libpipewire-0.3-dev \
+            libpulse-dev libwayland-dev libxkbcommon-dev libegl-dev libopus-dev libvpx-dev \
+            libxml2-dev libuchardet-dev liblcms2-dev libjpeg-dev libzimg-dev libbluray-dev \
+            libarchive-dev | sort | sha256sum | cut -c1-16)
+          echo "LGPL_DEPS=$deps" >> $GITHUB_ENV
+
+      - name: Engine (cache)
+        id: lgpl
+        uses: actions/cache@v4
+        with:
+          path: |
+            lgpl/prefix
+            lgpl/src/*.tar.*
+          key: lgpl-libmpv-${{ runner.os }}-${{ hashFiles('packaging/linux/build-lgpl-libmpv.sh') }}-${{ env.LGPL_DEPS }}
+
+      - name: Engine (build)
+        if: steps.lgpl.outputs.cache-hit != 'true'
+        run: packaging/linux/build-lgpl-libmpv.sh lgpl
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Build
+        working-directory: desktop
+        run: |
+          cargo build --locked --release
+          cargo build --locked --release --features bigpicture --target-dir target/bigpicture
+
+      - name: Pack (with licence, Dolby Vision and engine checks)
+        run: |
+          packaging/linux/pack-desktop.sh lgpl/prefix out
+          packaging/linux/pack-desktop.sh lgpl/prefix out bigpicture
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rollback-PC-AppImage
+          retention-days: 7
+          path: out/Rollback-PC-x86_64.AppImage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Rollback-BigPicture-AppImage
+          retention-days: 7
+          path: out/Rollback-BigPicture-x86_64.AppImage

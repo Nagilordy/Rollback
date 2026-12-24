@@ -1,0 +1,8 @@
+target/
+/out/
+/outbig/
+/lgpl/
+/lgpl-win/
+/pc/
+/media/
+installer/Output/
