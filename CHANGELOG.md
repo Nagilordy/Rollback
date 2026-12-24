@@ -2,7 +2,11 @@
 
 What changed in each version of Rollback. Newest first.
 
-## 1.0 (in progress)
+## 1.0.0-alpha.2 (in progress)
+
+Fixes for what was reported in alpha.1.
+
+## 1.0.0-alpha.1
 
 - **A new Rollback for the PC, written from scratch.** Made for mouse and keyboard with a new
   design (libraries on the left, posters and pages on the right), in Rust so it

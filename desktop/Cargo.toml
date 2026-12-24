@@ -1,6 +1,6 @@
 [package]
 name = "rollback"
-version = "1.0.0-alpha.1"
+version = "1.0.0-alpha.2"
 edition = "2024"
 description = "Rollback: a fast desktop client for Jellyfin"
 license-file = "../LICENSE"
