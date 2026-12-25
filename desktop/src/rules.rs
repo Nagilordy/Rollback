@@ -84,6 +84,14 @@ pub fn resume_at(position: f64, runtime: f64) -> f64 {
     if position < 10.0 || (runtime > 0.0 && position > runtime - 20.0) { 0.0 } else { position - 3.0 }
 }
 
+/// The video stopped at `position`: was the connection cut, and not the title over? mpv says the same
+/// for both. `last_cut`: where that was assumed before. Ending there again is a real end (some files
+/// say they are longer than they are).
+pub fn cut_off(position: f64, length: f64, last_cut: Option<f64>) -> bool {
+    let missing = length - position;
+    length > 0.0 && missing > (length * 0.02).max(10.0) && last_cut.is_none_or(|at| (position - at).abs() > 10.0)
+}
+
 /// Whether the "Up next" card shows: from the credits on, or in the last half minute.
 pub fn up_next_due(position: f64, duration: f64, credits: Option<f64>) -> bool {
     duration > 60.0 && position >= credits.unwrap_or(duration - 30.0).min(duration - 5.0)
@@ -163,6 +171,19 @@ mod tests {
         assert!(!falls_back_to_server(Quality::Automatic, true));
         assert!(!falls_back_to_server(Quality::Original, false));
         assert_eq!((resume_at(5.0, 100.0), resume_at(50.0, 100.0), resume_at(95.0, 100.0)), (0.0, 47.0, 0.0));
+    }
+
+    #[test]
+    fn a_lost_connection_is_not_the_end() {
+        let (film, episode, song) = (7200.0, 1421.0, 200.0);
+        assert!(cut_off(600.0, film, None) && cut_off(1000.0, episode, None) && cut_off(90.0, song, None));
+        // Over: the last moments may be missing from what was seen last.
+        assert!(!cut_off(film - 1.0, film, None) && !cut_off(episode, episode, None) && !cut_off(song - 2.0, song, None));
+        assert!(!cut_off(50.0, 0.0, None), "a length nobody knows");
+        // Opened again there, and it ends there again: the file is shorter than it says.
+        assert!(!cut_off(1000.5, episode, Some(1000.0)));
+        // It went on, and was cut another time; or somebody went back.
+        assert!(cut_off(1200.0, episode, Some(1000.0)) && cut_off(300.0, episode, Some(1000.0)));
     }
 
     #[test]

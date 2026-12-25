@@ -59,3 +59,4 @@ both window::tests::only_a_floating_window_is_round
 big app::big::input::tests::one_press_moves_once_however_often_the_controller_wakes_up
 both api::tests::an_empty_season_has_nothing_to_play
 both rules::tests::av1_is_decoded_by_the_processor
+both rules::tests::a_lost_connection_is_not_the_end

@@ -47,6 +47,10 @@ pub struct Player {
     opening: u64,
     start_at: f64,
     position: f64,
+    /// When `position` was read: a window nobody sees isn't asked for a while.
+    seen: Instant,
+    /// Where the connection was last taken for cut.
+    cut: Option<f64>,
     length: f64,
     paused: bool,
     waiting_for_data: bool,
@@ -89,6 +93,8 @@ impl Player {
             opening: 0,
             start_at: 0.0,
             position: 0.0,
+            seen: Instant::now(),
+            cut: None,
             length: 0.0,
             paused: false,
             waiting_for_data: false,
@@ -215,6 +221,7 @@ impl App {
         self.player.queue = queue;
         self.player.at = at;
         self.player.speed = 1.0;
+        self.player.cut = None;
         let i = &self.player.queue[at];
         self.player.start_at = rules::resume_at(i.position, i.runtime);
         self.open(None, None, None);
@@ -224,6 +231,7 @@ impl App {
         if to < self.player.queue.len() {
             self.finish_current();
             self.player.at = to;
+            self.player.cut = None;
             let i = &self.player.queue[to];
             self.player.start_at = if i.kind == Kind::Audio { 0.0 } else { rules::resume_at(i.position, i.runtime) };
             self.open(None, None, None);
@@ -238,6 +246,7 @@ impl App {
         p.to_open = None;
         p.stage = Stage::Opening;
         (p.position, p.length, p.reported, p.next_dismissed, p.skipped) = (p.start_at, item.runtime, None, false, None);
+        p.seen = Instant::now();
         p.dragging = None;
         p.waiting_for_data = true;
         p.paused = false;
@@ -449,6 +458,7 @@ impl App {
             return;
         };
         let p = &mut self.player;
+        p.seen = Instant::now();
         if position > 0.0 {
             p.position = position;
         }
@@ -475,6 +485,21 @@ impl App {
     }
 
     fn ended(&mut self) {
+        let p = &mut self.player;
+        let at = p.position + if p.paused { 0.0 } else { p.seen.elapsed().as_secs_f64() * p.speed };
+        if rules::cut_off(at, p.length, p.cut) {
+            eprintln!("The video stopped at {} of {}: opening it again there", clock(at), clock(p.length));
+            p.cut = Some(at);
+            p.start_at = at;
+            // Should the server not answer: the place is kept here at least.
+            if let Some(i) = p.queue.get_mut(p.at) {
+                i.position = at;
+                let id = i.id.clone();
+                self.store.patch(&id, |x| x.position = at);
+            }
+            let p = &self.player;
+            return self.open(Some(p.source.server_version), p.audio, p.subtitle);
+        }
         self.player.position = self.player.length;
         if self.player.next().is_some() {
             self.jump(self.player.at + 1);

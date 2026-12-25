@@ -15,6 +15,9 @@ Fixes for what was reported in alpha.1.
 - **AV1 videos show their picture again.** On some graphics cards they played all green. AV1 is now
   decoded by the processor; every other format stays on the graphics card. (#12)
 
+- **A lost connection no longer counts as watched to the end.** Rollback keeps your place and goes on
+  there by itself when the server answers. If it doesn't, it says so, and the place stays. (#3)
+
 ## 1.0.0-alpha.1
 
 - **A new Rollback for the PC, written from scratch.** Made for mouse and keyboard with a new
