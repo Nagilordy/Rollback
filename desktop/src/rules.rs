@@ -11,6 +11,8 @@ pub const DV_CONVERT: &str =
     "lavfi=[libplacebo=apply_dolbyvision=1:tonemapping=bt.2446a:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:format=yuv420p]";
 /// GPU decoding straight into the picture, then with a copy, before giving up on the GPU.
 pub const HWDEC_DIRECT: &str = "vaapi,nvdec,d3d11va,vaapi-copy,nvdec-copy,auto-safe";
+/// Decoding by the processor (dav1d for AV1).
+pub const HWDEC_OFF: &str = "no";
 /// GPU decoding that hands frames to the conversion step.
 pub const HWDEC_COPY: &str = "vaapi-copy,nvdec-copy,d3d11va-copy,auto-copy-safe";
 
@@ -51,7 +53,13 @@ pub fn falls_back_to_server(quality: Quality, was_server: bool) -> bool {
 
 /// What mpv gets before a video opens: (decoder list, picture filter).
 pub fn picture(streams: &[Stream], server: bool) -> (&'static str, &'static str) {
-    if !server && is_dolby_vision_only(streams) { (HWDEC_COPY, DV_CONVERT) } else { (HWDEC_DIRECT, "") }
+    let av1 = streams.iter().find(|s| s.kind == "Video").is_some_and(|s| s.codec.eq_ignore_ascii_case("av1"));
+    match (server, is_dolby_vision_only(streams), av1) {
+        (false, true, _) => (HWDEC_COPY, DV_CONVERT),
+        // Some graphics cards give empty (green) AV1 pictures and say nothing, so nothing would fall back.
+        (false, false, true) => (HWDEC_OFF, ""),
+        _ => (HWDEC_DIRECT, ""),
+    }
 }
 
 /// Whether a line of mpv's log says the conversion step failed. Only real errors count.
@@ -116,6 +124,20 @@ mod tests {
             "lavfi=[libplacebo=apply_dolbyvision=1:tonemapping=bt.2446a:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:format=yuv420p]"
         );
         assert!(HWDEC_COPY.split(',').all(|d| d.contains("copy")));
+    }
+
+    /// A real graphics card gave empty AV1 pictures without an error: all green on screen.
+    #[test]
+    fn av1_is_decoded_by_the_processor() {
+        let coded = |range: &str, codec: &str| vec![Stream { kind: "Video".into(), range: range.into(), codec: codec.into(), ..Default::default() }];
+        for range in ["SDR", "HDR10"] {
+            assert_eq!(picture(&coded(range, "av1"), false), (HWDEC_OFF, ""));
+            for other in ["h264", "hevc", "vp9"] {
+                assert_eq!(picture(&coded(range, other), false), (HWDEC_DIRECT, ""), "{other} stays on the graphics card");
+            }
+        }
+        assert_eq!(picture(&coded("SDR", "av1"), true), (HWDEC_DIRECT, ""), "the server's version isn't AV1");
+        assert_eq!(picture(&coded("DOVI", "av1"), false), (HWDEC_COPY, DV_CONVERT), "Dolby Vision keeps its own settings");
     }
 
     #[test]

@@ -28,6 +28,7 @@ when a computer can check it, and with a line in the test plan below when only a
 | D9 | PC | the window's round corners | look at the window's four corners in front of something bright, on Home and during a film; then maximize it and go full screen | round and smooth with the desktop behind them, no black tips; square when maximized or full screen |
 | D10 | TV | big picture with a real controller | start Rollback-BigPicture-x86_64.AppImage with a controller connected (also from Steam, in Gaming Mode), walk through Home, a library, a show and the search, play an episode, change its subtitles, go back out | every press does one thing, never two; the selection is always in sight; text reads well from the couch |
 | D11 | PC | big picture next to the PC app | use the PC app and the big picture AppImage in turns, then delete the big picture one | each stays signed in, and the PC app is as it was |
+| D12 | PC, TV | AV1 on a real graphics card | play an AV1 episode and jump around, then an H.264 or HEVC one | normal pictures, never all green, and no stutter |
 
 ## Something is wrong?
 

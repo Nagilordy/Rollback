@@ -12,6 +12,9 @@ Fixes for what was reported in alpha.1.
 - **An empty season no longer closes the app.** Pressing Play on a season without episodes now says
   "There's nothing to play here." (#2)
 
+- **AV1 videos show their picture again.** On some graphics cards they played all green. AV1 is now
+  decoded by the processor; every other format stays on the graphics card. (#12)
+
 ## 1.0.0-alpha.1
 
 - **A new Rollback for the PC, written from scratch.** Made for mouse and keyboard with a new
