@@ -57,3 +57,4 @@ both ui::tests::system_fonts_are_only_read_when_needed
 both window::tests::every_edge_resizes_and_the_middle_does_not
 both window::tests::only_a_floating_window_is_round
 big app::big::input::tests::one_press_moves_once_however_often_the_controller_wakes_up
+both api::tests::an_empty_season_has_nothing_to_play

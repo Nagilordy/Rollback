@@ -9,6 +9,9 @@ Fixes for what was reported in alpha.1.
 - **Big Picture: one press moves one tile.** A single press of the d-pad or the stick jumped over
   several tiles. Now each press moves once, and holding a direction still scrolls. (#10)
 
+- **An empty season no longer closes the app.** Pressing Play on a season without episodes now says
+  "There's nothing to play here." (#2)
+
 ## 1.0.0-alpha.1
 
 - **A new Rollback for the PC, written from scratch.** Made for mouse and keyboard with a new

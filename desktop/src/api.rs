@@ -467,7 +467,7 @@ impl Api {
             Kind::Season => {
                 let all = list(Query::Episodes(item.series_id.clone(), item.id.clone()))?;
                 let at = all.iter().position(|e| !e.played).unwrap_or(0);
-                if !shuffle {
+                if !shuffle && !all.is_empty() {
                     return Ok((all, at));
                 }
                 all
@@ -732,6 +732,35 @@ mod tests {
             assert!(a.paths(&q).iter().all(|p| !p.contains("sekret") && !p.contains(' ')));
         }
         assert!(a.paths(&Query::Search("a b&c".into()))[0].contains("searchTerm=a%20b%26c"));
+    }
+
+    /// A server that gives every question the same answer.
+    fn server_saying(answer: &'static str) -> Api {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = Api::new(&format!("http://{}", l.local_addr().unwrap()), "test");
+        std::thread::spawn(move || {
+            for mut c in l.incoming().flatten() {
+                let _ = c.read(&mut [0; 8192]);
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
+                let _ = write!(c, "{head}\r\nContent-Length: {}\r\n\r\n{answer}", answer.len());
+            }
+        });
+        api
+    }
+
+    #[test]
+    fn an_empty_season_has_nothing_to_play() {
+        let season = Item { kind: Kind::Season, id: "s1".into(), series_id: "show".into(), ..Default::default() };
+        let empty = server_saying(r#"{"Items":[],"TotalRecordCount":0}"#);
+        for shuffle in [false, true] {
+            let r = empty.queue_for(&season, shuffle);
+            assert_eq!(r.map(|q| q.0.len()).map_err(|e| e.to_string()), Err("There's nothing to play here.".to_owned()));
+        }
+        // One with episodes starts at the first that wasn't watched.
+        let two = server_saying(r#"{"Items":[{"Id":"a","Type":"Episode","UserData":{"Played":true}},{"Id":"b","Type":"Episode"}]}"#);
+        let (q, at) = two.queue_for(&season, false).ok().unwrap();
+        assert_eq!((q.len(), at), (2, 1));
     }
 
     #[test]
