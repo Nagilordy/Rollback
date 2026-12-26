@@ -301,6 +301,44 @@ pub fn big_scale(size: egui::Vec2) -> f32 {
     (size.x / 1920.0).min(size.y / 1080.0).clamp(0.3, 4.0)
 }
 
+/// How wide the rail is, folded (0) to unfolded (1).
+fn rail_width(t: f32) -> f32 {
+    96.0 + 300.0 * t
+}
+
+/// How visible a name (the logo's, a place's) is while the rail unfolds: not at all until there's room
+/// for the whole word (it ends at `end`), so it's never seen cut off.
+fn name_shown(t: f32, end: f32) -> f32 {
+    let from = ((end - rail_width(0.0)) / (rail_width(1.0) - rail_width(0.0))).clamp(0.0, 0.95);
+    ((t - from) / (1.0 - from)).clamp(0.0, 1.0)
+}
+
+/// The height of one place on the rail.
+const PITCH: f32 = 74.0;
+
+/// Where the rail's place `n` starts: the last `foot` ones always stand at the bottom, the others
+/// start at the top and scroll.
+fn rail_row(n: usize, count: usize, foot: usize, scroll: f32, top: f32, bottom: f32) -> f32 {
+    if n + foot >= count { bottom - (count - n) as f32 * PITCH } else { top + n as f32 * PITCH - scroll }
+}
+
+/// The logo: a line that rolls back into a reel. Drawn, so it's sharp at any size.
+fn logo(p: &egui::Painter, c: egui::Pos2, size: f32) {
+    let k = size / 52.0;
+    let at = |x: f32, y: f32| c + vec2(x - 26.0, y - 26.0) * k;
+    let mut line = vec![at(6.0, 44.0)];
+    // From the bottom of the circle, over the right and the top, to its left.
+    line.extend((0..=54).map(|n| {
+        let a = (90.0 - n as f32 * 5.0).to_radians();
+        at(28.5 + 18.5 * a.cos(), 25.5 + 18.5 * a.sin())
+    }));
+    for end in [line[0], line[line.len() - 1]] {
+        p.circle_filled(end, 2.75 * k, TEXT);
+    }
+    p.add(egui::Shape::line(line, Stroke::new(6.0 * k, TEXT)));
+    p.circle_filled(at(28.5, 25.5), 6.0 * k, AMBER);
+}
+
 /// The places on the rail, from the top.
 enum Place {
     Go(Icon, String, Box<Page>),
@@ -423,10 +461,10 @@ impl App {
             };
             all.push(Place::Go(i, v.name.clone(), Box::new(Page::Library(v))));
         }
-        all.push(Place::Go(Icon::Gear, "Settings".into(), Box::new(Page::Settings)));
         if self.player.active() {
             all.push(Place::Playing("Now playing".into()));
         }
+        all.push(Place::Go(Icon::Gear, "Settings".into(), Box::new(Page::Settings)));
         all
     }
 
@@ -480,7 +518,7 @@ impl App {
         if t > 0.0 {
             ui.painter().rect_filled(full, 0.0, Color32::from_black_alpha((110.0 * t) as u8));
         }
-        let r = Rect::from_min_max(pos2(24.0, 40.0), pos2(120.0 + 300.0 * t, full.bottom() - 40.0));
+        let r = Rect::from_min_max(pos2(24.0, 40.0), pos2(24.0 + rail_width(t), full.bottom() - 40.0));
         let p = ui.painter().with_clip_rect(r.expand(60.0));
         if t > 0.0 {
             let s = egui::Shadow { offset: [0, 12], blur: 50, spread: 0, color: Color32::from_black_alpha((150.0 * t) as u8) };
@@ -489,36 +527,48 @@ impl App {
         p.rect_filled(r, 24.0, lerp(Color32::from_rgba_unmultiplied(0x2a, 0x2c, 0x2e, 205), PANEL, t));
         p.rect_stroke(r, 24.0, Stroke::new(1.0, white(0.07)), StrokeKind::Inside);
         let p = p.with_clip_rect(r);
-        // The name; folded, its amber letter.
+        // The logo, and unfolded the name after it.
         let y = r.top() + 60.0;
-        let w = text_width(&p, "rollbac", 36.0, Weight::Bold);
-        text(&p, pos2(54.0, y), Align2::LEFT_CENTER, "rollbac", 36.0, Weight::Bold, white(t * t), 400.0);
-        text(&p, pos2(62.0 + (w - 9.0) * t, y), Align2::LEFT_CENTER, "k", 36.0, Weight::Bold, AMBER, 60.0);
+        logo(&p, pos2(72.0, y), 50.0);
+        let x = 114.0;
+        let shown = name_shown(t, x + text_width(&p, "rollback", 38.0, Weight::Bold) + 12.0 - r.left());
+        if shown > 0.0 {
+            let x = x - 12.0 * (1.0 - shown);
+            let w = text(&p, pos2(x, y), Align2::LEFT_CENTER, "rollbac", 38.0, Weight::Bold, white(shown), 300.0).right();
+            text(&p, pos2(w, y), Align2::LEFT_CENTER, "k", 38.0, Weight::Bold, AMBER.gamma_multiply(shown), 60.0);
+        }
 
         let here = Self::here(places, path);
-        let (top, bottom) = (r.top() + 128.0, r.bottom() - 92.0);
-        let pitch = 74.0;
+        let (top, bottom) = (r.top() + 124.0, r.bottom() - 74.0);
+        // Settings, and what's playing, always stand at the bottom.
+        let foot = places.iter().filter(|p| matches!(p, Place::Playing(_) | Place::Go(Icon::Gear, ..))).count();
+        let line = bottom - foot as f32 * PITCH - 12.0;
+        p.hline(r.left() + 20.0..=r.right() - 20.0, line, Stroke::new(1.0, white(0.12)));
         let id = Id::unique("rail-scroll");
         let was: f32 = ctx.data(|d| d.get_temp(id.with("to"))).unwrap_or(0.0);
         let at = self.big.rail.unwrap_or(here).min(places.len() - 1);
-        let to = keep_in_view(was, at as f32 * pitch, pitch, bottom - top, 0.0);
+        let to = if at + foot < places.len() { keep_in_view(was, at as f32 * PITCH, PITCH, line - 8.0 - top, 0.0) } else { was };
         ctx.data_mut(|d| d.insert_temp(id.with("to"), to));
         let scroll = glide(&ctx, id, to, 16.0);
         let area = Rect::from_min_max(pos2(r.left(), top), pos2(r.right(), bottom));
         let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(area).id_salt("rail"));
-        inner.set_clip_rect(area);
         for (n, place) in places.iter().enumerate() {
-            let q = Rect::from_min_size(pos2(r.left() + 12.0, top + n as f32 * pitch - scroll), vec2(r.width() - 24.0, pitch - 8.0));
-            if !area.intersects(q) {
+            let y = rail_row(n, places.len(), foot, scroll, top, bottom);
+            let q = Rect::from_min_size(pos2(r.left() + 12.0, y), vec2(r.width() - 24.0, PITCH - 8.0));
+            let part = if n + foot < places.len() { area.with_max_y(line - 1.0) } else { area };
+            if !part.intersects(q) {
                 continue;
             }
+            inner.set_clip_rect(part);
             let (i, name) = match place {
                 Place::Go(i, n, _) => (*i, n),
                 Place::Playing(n) => (Icon::Sound, n),
             };
             let chosen = open && n == at;
             if chosen {
-                inner.painter().rect_filled(q, 14.0, AMBER);
+                inner.painter().rect_filled(q, 16.0, AMBER);
+            } else if n == here {
+                inner.painter().rect_filled(q, 16.0, AMBER.gamma_multiply(0.18 * (1.0 - t)));
             }
             let color = match (chosen, n == here) {
                 (true, _) => INK,
@@ -526,10 +576,12 @@ impl App {
                 _ => white(0.75),
             };
             let c = pos2(72.0, q.center().y);
-            icon(inner.painter(), c, 27.0, i, color);
-            if t > 0.0 {
+            icon(inner.painter(), c, 29.0, i, color);
+            let end = 114.0 + text_width(inner.painter(), name, 27.0, Weight::Medium).min(290.0) + 12.0 - r.left();
+            let shown = name_shown(t, end);
+            if shown > 0.0 {
                 let color = if chosen { INK } else { TEXT };
-                text(inner.painter(), pos2(112.0, c.y), Align2::LEFT_CENTER, name, 24.0, Weight::Medium, color.gamma_multiply(t), 290.0);
+                text(inner.painter(), pos2(114.0, c.y), Align2::LEFT_CENTER, name, 27.0, Weight::Medium, color.gamma_multiply(shown), 290.0);
             }
             let (over, clicked) = self.big.touch(&inner, q, ("rail", n));
             if over {
@@ -800,5 +852,26 @@ mod tests {
         assert_eq!(big_scale(vec2(3840.0, 2160.0)), 2.0);
         assert!((big_scale(vec2(1280.0, 800.0)) - 2.0 / 3.0).abs() < 0.001, "Steam Deck: as wide as it is");
         assert_eq!(big_scale(vec2(3440.0, 1440.0)), 1440.0 / 1080.0, "ultrawide: as high as it is");
+    }
+
+    #[test]
+    fn the_rail_never_shows_a_cut_off_name() {
+        for end in [200.0, 260.0, 380.0] {
+            assert_eq!(name_shown(0.0, end), 0.0, "folded: only the logo");
+            assert_eq!(name_shown(1.0, end), 1.0, "unfolded: the whole name");
+            for t in (0..=100).map(|n| n as f32 / 100.0) {
+                assert!(name_shown(t, end) == 0.0 || rail_width(t) >= end, "at {t} the name ends at {end}, the rail at {}", rail_width(t));
+            }
+        }
+    }
+
+    #[test]
+    fn settings_always_stands_at_the_bottom_of_the_rail() {
+        // Twenty libraries, scrolled or not: the last place stays where it is, the others move.
+        for scroll in [0.0, 300.0] {
+            assert_eq!(rail_row(22, 23, 1, scroll, 100.0, 900.0), 900.0 - PITCH);
+            assert_eq!(rail_row(21, 23, 2, scroll, 100.0, 900.0), 900.0 - 2.0 * PITCH, "with something playing");
+            assert_eq!(rail_row(2, 23, 1, scroll, 100.0, 900.0), 100.0 + 2.0 * PITCH - scroll);
+        }
     }
 }

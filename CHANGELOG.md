@@ -18,6 +18,10 @@ Fixes for what was reported in alpha.1.
 - **A lost connection no longer counts as watched to the end.** Rollback keeps your place and goes on
   there by itself when the server answers. If it doesn't, it says so, and the place stays. (#3)
 
+- **Big Picture: a new bar on the left, with a new logo.** Closed, it shows only the logo, never a
+  cut-off name. Opened, the full name fades in next to it. Settings now always stands at the
+  bottom, and the place you're in is marked.
+
 ## 1.0.0-alpha.1
 
 - **A new Rollback for the PC, written from scratch.** Made for mouse and keyboard with a new

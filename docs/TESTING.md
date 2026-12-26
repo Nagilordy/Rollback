@@ -30,6 +30,7 @@ when a computer can check it, and with a line in the test plan below when only a
 | D11 | PC | big picture next to the PC app | use the PC app and the big picture AppImage in turns, then delete the big picture one | each stays signed in, and the PC app is as it was |
 | D12 | PC, TV | AV1 on a real graphics card | play an AV1 episode and jump around, then an H.264 or HEVC one | normal pictures, never all green, and no stutter |
 | D13 | PC, TV | a lost connection | in the middle of a film, disconnect the network until the picture stops, and connect it again | the film goes on where it was, or a message comes and Resume starts there; it isn't marked as watched, and the next title doesn't start |
+| D14 | TV | the bar on the left | on Home, look at the closed bar, open it with Left, go up and down all of it and close it; do it again while something plays | closed, only the logo and the icons; the name fades in whole, never cut off; Settings always stands at the bottom; the selection is always in sight |
 
 ## Something is wrong?
 
